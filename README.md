@@ -14,7 +14,7 @@ Home Assistant custom integration for **LaCrosse / TX35 / IT+ temperature and hu
 - Direct serial connection to the JeeLink stick (57600 baud, `OK 9` telegrams)
 - **Automatic sensor discovery**: new sensors appear as devices with temperature, humidity (if present), calculated **dew point** (Magnus formula, identical to FHEM) and a battery-low binary sensor
 - **EMT7110** (LaCrosse power/energy plug) and **LevelSender** (DIY tank/cistern fill-level sender) telegrams are decoded too — the LaCrosseITPlusReader sketch already sends them over the same serial port. Each gets its own device and its own ID namespace, so they never show up mislabelled as a LaCrosse weather sensor. See [Entities](#entities) below.
-- The JeeLink **internal BMP180 sensor** is decoded from `OK WS 0 2 ...` telegrams and provided as its own device with temperature and barometric pressure entities.
+- Internal sensors on JeeLink and LaCrosse Gateway are decoded from `OK WS ...` telegrams. Gateway sensors use their configured ID and can provide temperature, humidity, pressure, gas resistance, and illuminance, depending on the connected modules.
 - Second temperature channel (`temperature2`) for sensors with an external probe
 - **Outlier filtering**: absolute limits (−50…60 °C, 1…100 %) plus delta filters (10 K / 20 % jumps); a genuine jump is accepted after N consecutive readings at the same new level (configurable)
 - **Discovery threshold** (like FHEM's `autoCreateThreshold`): new sensors are only created after N packets within T seconds (default 2/120 s) — one-shot decode flukes and fringe receptions never clutter the registry
@@ -153,6 +153,10 @@ Decoded from `OK WS 0 2 ...` telegrams emitted by the `InternalSensors` firmware
 | Temperature (`sensor`, °C) | Internal BMP180 temperature. |
 | Pressure (`sensor`, hPa) | Barometric pressure from the internal BMP180 sensor. |
 | Last received (`sensor`, timestamp, diagnostic) | When the last internal-sensor packet was received. |
+
+### LaCrosse Gateway internal sensor
+
+Decoded from `OK WS <id> 4 ...` telegrams. Each configured gateway sensor ID gets its own device, separate from the JeeLink internal sensor and external LaCrosse radio sensors. Temperature is provided when available; humidity, pressure, gas resistance (Ω), and illuminance (lx) are discovered only when their values are present in the packet.
 
 ## Notifications
 

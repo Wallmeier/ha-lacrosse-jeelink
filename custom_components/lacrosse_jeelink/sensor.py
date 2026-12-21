@@ -1,6 +1,6 @@
-"""Temperature, humidity, dew point, pressure, last-seen, and (for the
-EMT7110/LevelSender protocols carried by the same stick) voltage/current/
-power/energy/level sensors - all dynamically discovered."""
+"""Temperature, humidity, dew point, pressure, gas, illuminance, last-seen,
+and (for the EMT7110/LevelSender protocols carried by the same stick)
+voltage/current/power/energy/level sensors - all dynamically discovered."""
 from __future__ import annotations
 
 import datetime
@@ -51,6 +51,12 @@ async def async_setup_entry(
                 entities.append(JeeLinkLevelSensor(coordinator, entry, disc.sensor_id))
             elif disc.channel == "pressure":
                 entities.append(JeeLinkPressureSensor(coordinator, entry, disc.sensor_id))
+            elif disc.channel == "gas":
+                entities.append(JeeLinkGasSensor(coordinator, entry, disc.sensor_id))
+            elif disc.channel == "illuminance":
+                entities.append(
+                    JeeLinkIlluminanceSensor(coordinator, entry, disc.sensor_id)
+                )
         if entities:
             async_add_entities(entities)
 
@@ -67,8 +73,8 @@ async def async_setup_entry(
 class _LaCrosseBase(RestoreSensor):
     """Common base for all discovered sensor entities (LaCrosse IT+ as well
     as EMT7110/LevelSender/internal sensors - sensor_id is int for LaCrosse
-    IT+, str ("emt_<id>", "ls_<id>", "internal_<id>") for the others,
-    see coordinator.SensorDiscovery)."""
+    IT+, str ("emt_<id>", "ls_<id>", "internal_<id>",
+    "lgw_internal_<id>") for the others, see coordinator.SensorDiscovery)."""
 
     _attr_should_poll = False
     _attr_has_entity_name = True  # name = device name + entity name (e.g. "Terrasse Temperature")
@@ -230,6 +236,37 @@ class JeeLinkPressureSensor(_LaCrosseBase):
     @property
     def unique_id(self) -> str:
         return f"{self._entry.entry_id}_{self._sensor_id}_pressure"
+
+
+class JeeLinkGasSensor(_LaCrosseBase):
+    """Raw gas resistance reported by an internal BME680 sensor."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "Ω"
+    _attr_translation_key = "gas"
+
+    def __init__(self, coordinator, entry, sensor_id: str):
+        super().__init__(coordinator, entry, sensor_id, "gas")
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_{self._sensor_id}_gas"
+
+
+class JeeLinkIlluminanceSensor(_LaCrosseBase):
+    """Illuminance reported by an internal BH1750 sensor."""
+
+    _attr_device_class = SensorDeviceClass.ILLUMINANCE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "lx"
+    _attr_translation_key = "illuminance"
+
+    def __init__(self, coordinator, entry, sensor_id: str):
+        super().__init__(coordinator, entry, sensor_id, "illuminance")
+
+    @property
+    def unique_id(self) -> str:
+        return f"{self._entry.entry_id}_{self._sensor_id}_illuminance"
 
 
 # ── EMT7110 (power/energy plug) ─────────────────────────────────────────────

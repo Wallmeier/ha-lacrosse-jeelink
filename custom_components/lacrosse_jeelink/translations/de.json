@@ -105,6 +105,12 @@
       },
       "pressure": {
         "name": "Luftdruck"
+      },
+      "gas": {
+        "name": "Gaswiderstand"
+      },
+      "illuminance": {
+        "name": "Beleuchtungsstärke"
       }
     },
     "binary_sensor": {

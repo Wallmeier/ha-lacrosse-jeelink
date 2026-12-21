@@ -214,8 +214,8 @@ class JeeLinkCoordinator:
         self._battery_low_streak: dict[int, int] = {}
 
         # sensor_id -> set of channels already created as entities
-        # (sensor_id is int for LaCrosse IT+, str "emt_<id>", "ls_<id>" or
-        # "internal_<id>" for the other protocols - see SensorDiscovery)
+        # (sensor_id is int for LaCrosse IT+, str "emt_<id>", "ls_<id>",
+        # "internal_<id>" or "lgw_internal_<id>" for other protocols)
         self._discovered: dict[int | str, set[str]] = {}
 
         # (sensor_id, channel) -> current value
@@ -464,6 +464,8 @@ class JeeLinkCoordinator:
                 return "emt7110"
             if sensor_id.startswith("ls_"):
                 return "levelsender"
+            if sensor_id.startswith("lgw_internal_"):
+                return "gateway_internal"
             if sensor_id.startswith("internal_"):
                 return "internal"
         return "lacrosse"
@@ -500,9 +502,8 @@ class JeeLinkCoordinator:
         """DeviceInfo for a single discovered sensor, linked to the bridge.
 
         sensor_id is int for LaCrosse IT+ sensors and str ("emt_<id>",
-        "ls_<id>") for EMT7110/LevelSender - each protocol gets its own
-        device name/manufacturer/model so they don't show up mislabelled
-        as "LaCrosse" sensors.
+        "ls_<id>", "internal_<id>", "lgw_internal_<id>") for other
+        protocols - each gets its own device info.
 
         The device NAME carries the radio ID in decimal and in hex, because
         FHEM's 36_LaCrosse.pm / 36_EMT7110.pm name their devices by the hex
@@ -531,6 +532,16 @@ class JeeLinkCoordinator:
                     name=f"LevelSender {raw_id}",
                     manufacturer="DIY / LevelSender",
                     model="Fill-Level Sensor",
+                    serial_number=raw_id,
+                    via_device_id=self._bridge_device_id,
+                )
+            elif kind == "gateway_internal":
+                raw_id = sensor_id.rsplit("_", 1)[1]
+                info = DeviceInfo(
+                    identifiers={(DOMAIN, f"{self._entry_id}_{sensor_id}")},
+                    name=f"LaCrosse Gateway Internal Sensor {raw_id}",
+                    manufacturer="LaCrosse Gateway",
+                    model="Internal Sensor",
                     serial_number=raw_id,
                     via_device_id=self._bridge_device_id,
                 )
@@ -1598,42 +1609,78 @@ class JeeLinkCoordinator:
         except (IndexError, ValueError) as exc:
             _LOGGER.error("EMT7110 parse error '%s': %s", line, exc)
 
-    # ── JeeLink internal BMP180 sensor ─────────────────────────────────────
+    # ── Internal JeeLink / LaCrosse Gateway sensors ─────────────────────────
 
     def _parse_internal_sensor_line(self, line: str) -> None:
-        """Parse the internal BMP180 telegram emitted by InternalSensors.cpp.
+        """Parse internal sensor telegrams from JeeLink and LaCrosse Gateway.
 
-        Format:
-          OK WS 0 2 <tempMSB> <tempLSB> 255 255 255 255 255 255 255 255 255
-                 <flags> <pressureMSB> <pressureLSB>
+        JeeLink uses type 2, ID 0 and 18 tokens. Gateway uses type 4, a
+        configurable ID and 27 tokens, with optional values marked as all-FF.
 
-        Temperature = (MSB*256 + LSB - 1000) / 10 degC.
-        Pressure = MSB*256 + LSB hPa. The firmware ID is always 0, so use
-        an internal_ namespace to keep it separate from an external radio
-        sensor whose LaCrosse IT+ ID may also be 0.
+        Temperature = (MSB*256 + LSB - 1000) / 10 degC; pressure is hPa.
         """
         try:
             parts = line.split()
-            # InternalSensors emits exactly 18 tokens. Reject every truncated
-            # or other OK WS telegram rather than misreading weather fields.
-            if len(parts) != 18:
+            if len(parts) < 4:
                 return
 
             raw_id = int(parts[2])
             sensor_type = int(parts[3])
-            if raw_id != 0 or sensor_type != 2:
+            if sensor_type == 2:
+                if raw_id != 0 or len(parts) != 18:
+                    return
+                resolved_id = "internal_0"
+            elif sensor_type == 4:
+                if len(parts) != 27:
+                    return
+                resolved_id = f"lgw_internal_{raw_id}"
+            else:
                 return
 
             self._mark_packet_received()
 
             temp_raw = (int(parts[4]) << 8) | int(parts[5])
-            temperature = round((temp_raw - 1000) / 10.0, 1)
-            pressure = (int(parts[16]) << 8) | int(parts[17])
+            temperature = (
+                round((temp_raw - 1000) / 10.0, 1)
+                if temp_raw != 0xFFFF
+                else None
+            )
+            humidity = int(parts[6]) if sensor_type == 4 else None
+            if humidity is not None and not 1 <= humidity <= 99:
+                humidity = None
 
-            resolved_id = "internal_0"
+            pressure_raw = (int(parts[16]) << 8) | int(parts[17])
+            pressure = None
+            if pressure_raw != 0xFFFF:
+                pressure = pressure_raw
+                # Gateway sensors may report pressure in tenths of hPa.
+                if sensor_type == 4 and pressure_raw > 1200:
+                    pressure = pressure_raw / 10.0
+
+            gas = None
+            illuminance = None
+            if sensor_type == 4:
+                gas_raw = (
+                    (int(parts[18]) << 16)
+                    | (int(parts[19]) << 8)
+                    | int(parts[20])
+                )
+                if gas_raw != 0xFFFFFF:
+                    gas = gas_raw
+
+                illuminance_raw = (
+                    (int(parts[24]) << 16)
+                    | (int(parts[25]) << 8)
+                    | int(parts[26])
+                )
+                if illuminance_raw != 0xFFFFFF:
+                    illuminance = illuminance_raw
+
             self._debug_log(
-                f"raw={line} | internal BMP180 id={resolved_id} "
-                f"T={temperature}degC pressure={pressure}hPa"
+                f"raw={line} | internal sensor id={resolved_id} "
+                f"T={temperature}degC humidity={humidity}% "
+                f"pressure={pressure}hPa gas={gas}ohm "
+                f"illuminance={illuminance}lx"
             )
 
             if not self._passes_discovery_threshold(resolved_id):
@@ -1644,7 +1691,19 @@ class JeeLinkCoordinator:
 
             if self.auto_add:
                 known = self._discovered.setdefault(resolved_id, set())
-                for channel in ("temperature", "pressure", "last_seen"):
+                available_channels = [
+                    channel
+                    for channel, value in (
+                        ("temperature", temperature),
+                        ("humidity", humidity),
+                        ("pressure", pressure),
+                        ("gas", gas),
+                        ("illuminance", illuminance),
+                    )
+                    if value is not None
+                ]
+                available_channels.append("last_seen")
+                for channel in available_channels:
                     if channel not in known:
                         known.add(channel)
                         new_discoveries.append(SensorDiscovery(resolved_id, channel))
@@ -1654,21 +1713,54 @@ class JeeLinkCoordinator:
                         self._fire_discoveries, new_discoveries
                     )
                     if not was_known:
-                        self._notify_user(
-                            "new_sensor",
-                            f"JeeLink: interner BMP180-Sensor erkannt "
-                            f"({temperature} °C, {pressure} hPa)",
-                            f"JeeLink: internal BMP180 sensor discovered "
-                            f"({temperature} °C, {pressure} hPa)",
-                        )
+                        if sensor_type == 2:
+                            message_de = (
+                                f"JeeLink: interner BMP180-Sensor erkannt "
+                                f"({temperature} °C, {pressure} hPa)"
+                            )
+                            message_en = (
+                                f"JeeLink: internal BMP180 sensor discovered "
+                                f"({temperature} °C, {pressure} hPa)"
+                            )
+                        else:
+                            message_de = (
+                                f"LaCrosse-Gateway: interner Sensor "
+                                f"{raw_id} erkannt"
+                            )
+                            message_en = (
+                                f"LaCrosse Gateway: internal sensor "
+                                f"{raw_id} discovered"
+                            )
+                        self._notify_user("new_sensor", message_de, message_en)
 
             if resolved_id not in self._discovered:
                 return
 
-            temp_key = (resolved_id, "temperature")
-            if self._check_temperature(temp_key, temperature, line):
-                self._update(temp_key, temperature)
-            self._update((resolved_id, "pressure"), pressure)
+            temp_ok = False
+            if temperature is not None:
+                temp_key = (resolved_id, "temperature")
+                temp_ok = self._check_temperature(temp_key, temperature, line)
+                if temp_ok:
+                    self._update(temp_key, temperature)
+
+            if humidity is not None:
+                humidity_key = (resolved_id, "humidity")
+                if self._check_humidity(humidity_key, humidity, line):
+                    self._update(humidity_key, humidity)
+                    if temp_ok and temperature is not None:
+                        try:
+                            dewpoint = round(_dewpoint(temperature, humidity), 1)
+                        except (ValueError, ZeroDivisionError):
+                            pass
+                        else:
+                            self._update((resolved_id, "dewpoint"), dewpoint)
+
+            if pressure is not None:
+                self._update((resolved_id, "pressure"), pressure)
+            if gas is not None:
+                self._update((resolved_id, "gas"), gas)
+            if illuminance is not None:
+                self._update((resolved_id, "illuminance"), illuminance)
             self._update((resolved_id, "last_seen"), int(time.time() // 60 * 60))
 
         except (IndexError, ValueError) as exc:

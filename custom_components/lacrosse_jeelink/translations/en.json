@@ -105,6 +105,12 @@
       },
       "pressure": {
         "name": "Pressure"
+      },
+      "gas": {
+        "name": "Gas resistance"
+      },
+      "illuminance": {
+        "name": "Illuminance"
       }
     },
     "binary_sensor": {
