@@ -106,6 +106,45 @@
       "pressure": {
         "name": "Luftdruck"
       },
+      "gateway_uptime_seconds": {
+        "name": "Laufzeit (Sekunden)"
+      },
+      "gateway_uptime_text": {
+        "name": "Laufzeit"
+      },
+      "gateway_wifi": {
+        "name": "Gateway-WLAN-Netzwerk"
+      },
+      "gateway_mac_address": {
+        "name": "MAC-Adresse"
+      },
+      "gateway_received_frames": {
+        "name": "Empfangene Frames"
+      },
+      "gateway_frames_per_minute": {
+        "name": "Frames pro Minute"
+      },
+      "gateway_rssi": {
+        "name": "WLAN-Signalstärke"
+      },
+      "gateway_free_heap": {
+        "name": "Freier Heap"
+      },
+      "gateway_version": {
+        "name": "Firmwareversion"
+      },
+      "gateway_loop_min": {
+        "name": "Minimale Loop-Zeit"
+      },
+      "gateway_loop_avg": {
+        "name": "Durchschnittliche Loop-Zeit"
+      },
+      "gateway_loop_max": {
+        "name": "Maximale Loop-Zeit"
+      },
+      "gateway_oled": {
+        "name": "OLED-Status"
+      },
       "gas": {
         "name": "Gaswiderstand"
       },

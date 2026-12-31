@@ -8,6 +8,7 @@ import datetime
 from homeassistant.components.sensor import (
     RestoreSensor,
     SensorDeviceClass,
+    SensorEntity,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -26,6 +27,33 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: JeeLinkCoordinator = hass.data[DOMAIN][entry.entry_id]
+
+    @callback
+    def _on_gateway_status() -> None:
+        async_add_entities(
+            [
+                JeeLinkGatewayStatusSensor(
+                    coordinator, entry, field, translation_key, unit, precision
+                )
+                for field, translation_key, unit, precision in (
+                    ("UpTimeSeconds", "gateway_uptime_seconds", "s", 0),
+                    ("UpTimeText", "gateway_uptime_text", None, None),
+                    ("WIFI", "gateway_wifi", None, None),
+                    ("MacAddress", "gateway_mac_address", None, None),
+                    ("ReceivedFrames", "gateway_received_frames", None, 0),
+                    ("FramesPerMinute", "gateway_frames_per_minute", None, 0),
+                    ("RSSI", "gateway_rssi", "dBm", 0),
+                    ("FreeHeap", "gateway_free_heap", "B", 0),
+                    ("Version", "gateway_version", None, None),
+                    ("LD.Min", "gateway_loop_min", "ms", 2),
+                    ("LD.Avg", "gateway_loop_avg", "ms", 2),
+                    ("LD.Max", "gateway_loop_max", "ms", 2),
+                    ("OLED", "gateway_oled", None, None),
+                )
+            ]
+        )
+
+    coordinator.register_gateway_status_callback(_on_gateway_status)
 
     @callback
     def _on_discovery(discoveries: list[SensorDiscovery]) -> None:
@@ -125,6 +153,65 @@ class _LaCrosseBase(RestoreSensor):
         # its state (see JeeLinkCoordinator.async_add_listener).
         self._remove_listener = self._coordinator.async_add_listener(
             self._on_update, self._sensor_id
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._remove_listener:
+            self._remove_listener()
+
+    @callback
+    def _on_update(self) -> None:
+        self.async_write_ha_state()
+
+
+class JeeLinkGatewayStatusSensor(SensorEntity):
+    """A LaCrosse Gateway status value, shown on the bridge device."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: JeeLinkCoordinator,
+        entry: ConfigEntry,
+        field: str,
+        translation_key: str,
+        unit: str | None,
+        precision: int | None,
+    ) -> None:
+        self._coordinator = coordinator
+        self._entry = entry
+        self._field = field
+        self._unit = unit
+        self._attr_translation_key = translation_key
+        if precision is not None:
+            self._attr_suggested_display_precision = precision
+        self._remove_listener = None
+
+    @property
+    def unique_id(self) -> str:
+        field_id = self._field.lower().replace(".", "_")
+        return f"{self._entry.entry_id}_gateway_{field_id}"
+
+    @property
+    def device_info(self):
+        return self._coordinator.device_info
+
+    @property
+    def native_value(self) -> int | float | str | None:
+        return self._coordinator.gateway_status.get(self._field)
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        value = self.native_value
+        if self._field == "RSSI" and not isinstance(value, int):
+            return None
+        return self._unit
+
+    async def async_added_to_hass(self) -> None:
+        self._remove_listener = self._coordinator.async_add_listener(
+            self._on_update
         )
 
     async def async_will_remove_from_hass(self) -> None:

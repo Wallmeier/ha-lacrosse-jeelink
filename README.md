@@ -108,6 +108,18 @@ Copy `custom_components/lacrosse_jeelink/` into your `config/custom_components/`
 | Stick reset (`button`) | Performs a DTR hardware reset of the stick (also done automatically on known firmware hangs). |
 | Debug mode (`switch`) | Enables verbose logging of every received telegram and every filter decision; auto-off after the configured timeout. |
 
+When connected to a LaCrosse Gateway, its `OK VALUES LGW` messages populate these bridge diagnostic sensors. They remain unavailable until the first status message; partial messages update the fields they contain and leave `MacAddress` and `Version` at their last reported values.
+
+| Diagnostic sensor | Gateway field |
+|---|---|
+| Gateway uptime (seconds) / Gateway uptime | `UpTimeSeconds` / `UpTimeText` |
+| Gateway Wi-Fi network / Gateway MAC address | `WIFI` / `MacAddress` |
+| Gateway received frames / Gateway frames per minute | `ReceivedFrames` / `FramesPerMinute` |
+| Gateway Wi-Fi signal strength / Gateway free heap | `RSSI` / `FreeHeap` |
+| Gateway firmware version | `Version` |
+| Gateway minimum / average / maximum loop time | `LD.Min` / `LD.Avg` / `LD.Max` |
+| Gateway OLED status | `OLED` |
+
 ### Per sensor (one device per radio ID, linked to the bridge)
 
 | Entity | Description |

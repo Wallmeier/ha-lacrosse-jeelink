@@ -205,6 +205,12 @@ class JeeLinkCoordinator:
         # "v" command; stored as sw_version on the bridge device (analogous
         # to FHEM's model/settings internals).
         self.firmware: str | None = None
+        # Latest LaCrosse Gateway status values from "OK VALUES LGW" lines.
+        # Fields omitted from incremental updates (MacAddress and Version)
+        # stay at their last reported values.
+        self.gateway_status: dict[str, int | float | str] = {}
+        self._gateway_status_discovered = False
+        self._gateway_status_callbacks: list = []
         # Connection state for the connected binary sensor + notifications
         self.connected: bool = False
         self._conn_notified_down = False
@@ -954,11 +960,16 @@ class JeeLinkCoordinator:
             for cb in list(self._keyed_listeners.get(sensor_id, ())):
                 cb()
             return
-        for cb in list(self._state_listeners):
-            cb()
+        self._notify_bridge_listeners()
         for listeners in list(self._keyed_listeners.values()):
             for cb in list(listeners):
                 cb()
+
+    @callback
+    def _notify_bridge_listeners(self) -> None:
+        """Refresh only bridge-level entities."""
+        for cb in list(self._state_listeners):
+            cb()
 
     # ── Discovery callbacks ────────────────────────────────────────────────────
 
@@ -968,6 +979,20 @@ class JeeLinkCoordinator:
             if cb in self._discovery_callbacks:
                 self._discovery_callbacks.remove(cb)
         return remove
+
+    def register_gateway_status_callback(self, cb) -> callable:
+        self._gateway_status_callbacks.append(cb)
+
+        def remove():
+            if cb in self._gateway_status_callbacks:
+                self._gateway_status_callbacks.remove(cb)
+
+        return remove
+
+    @callback
+    def _fire_gateway_status_discovery(self) -> None:
+        for cb in self._gateway_status_callbacks:
+            cb()
 
     @callback
     def _fire_discoveries(self, discoveries: list[SensorDiscovery]) -> None:
@@ -1198,6 +1223,8 @@ class JeeLinkCoordinator:
                             parser = self._parse_emt7110_line
                         elif line.startswith("OK LS"):
                             parser = self._parse_levelsender_line
+                        elif line.startswith("OK VALUES LGW "):
+                            parser = self._parse_gateway_values_line
                         else:
                             continue
 
@@ -1608,6 +1635,69 @@ class JeeLinkCoordinator:
 
         except (IndexError, ValueError) as exc:
             _LOGGER.error("EMT7110 parse error '%s': %s", line, exc)
+
+    def _parse_gateway_values_line(self, line: str) -> None:
+        """Parse LaCrosse Gateway status values from an ``OK VALUES LGW`` line."""
+        try:
+            parts = line.split(maxsplit=4)
+            if len(parts) != 5 or parts[:3] != ["OK", "VALUES", "LGW"]:
+                return
+
+            parsed: dict[str, int | float | str] = {}
+            for item in parts[4].split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                key, separator, raw_value = item.partition("=")
+                if not separator or not key:
+                    raise ValueError(f"invalid status field {item!r}")
+
+                raw_value = raw_value.strip()
+                if key in (
+                    "UpTimeSeconds",
+                    "ReceivedFrames",
+                    "FramesPerMinute",
+                    "FreeHeap",
+                ):
+                    value: int | float | str = int(raw_value)
+                elif key in ("LD.Min", "LD.Avg", "LD.Max"):
+                    value = float(raw_value)
+                    if not math.isfinite(value):
+                        raise ValueError(f"invalid {key} value {raw_value!r}")
+                elif key == "RSSI":
+                    value = (
+                        raw_value
+                        if raw_value.casefold() == "off"
+                        else int(raw_value)
+                    )
+                elif key in (
+                    "UpTimeText",
+                    "WIFI",
+                    "MacAddress",
+                    "Version",
+                    "OLED",
+                ):
+                    value = raw_value
+                else:
+                    continue
+                parsed[key] = value
+
+            if not parsed:
+                return
+
+            if any(
+                self.gateway_status.get(key) != value
+                for key, value in parsed.items()
+            ):
+                self.gateway_status.update(parsed)
+                self._call_soon_threadsafe(self._notify_bridge_listeners)
+                if not self._gateway_status_discovered:
+                    self._gateway_status_discovered = True
+                    self._call_soon_threadsafe(
+                        self._fire_gateway_status_discovery
+                    )
+        except (IndexError, ValueError) as exc:
+            _LOGGER.error("Gateway status parse error '%s': %s", line, exc)
 
     # ── Internal JeeLink / LaCrosse Gateway sensors ─────────────────────────
 
