@@ -233,6 +233,20 @@ class JeeLinkPressureSensor(_LaCrosseBase):
     def __init__(self, coordinator, entry, sensor_id: str):
         super().__init__(coordinator, entry, sensor_id, "pressure")
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._sync_display_precision()
+
+    def _sync_display_precision(self) -> None:
+        precision = 1 if isinstance(self.native_value, float) else 0
+        self._attr_suggested_display_precision = precision
+        self._update_suggested_precision()
+
+    @callback
+    def _on_update(self) -> None:
+        self._sync_display_precision()
+        super()._on_update()
+
     @property
     def unique_id(self) -> str:
         return f"{self._entry.entry_id}_{self._sensor_id}_pressure"
